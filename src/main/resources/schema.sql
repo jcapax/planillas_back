@@ -423,7 +423,10 @@ SELECT setval('planilla_detalle_id_seq',
               COALESCE((SELECT MAX(planilla_detalle_id) FROM planilla_detalle_concepto), 0) + 1,
               false);
 
-DROP VIEW IF EXISTS planilla_detalle;
+DROP TABLE IF EXISTS planilla_detalle;
+
+DROP VIEW IF EXISTS v_planilla;
+DROP VIEW IF EXISTS v_planilla_detalle;
 
 CREATE OR REPLACE VIEW v_planilla_detalle AS
 SELECT
@@ -502,6 +505,8 @@ ALTER TABLE configuracion ADD COLUMN IF NOT EXISTS edad_riesgo_comun_pct NUMERIC
 -- Vista con los datos básicos de la persona junto con los datos laborales del
 -- empleado y su porcentaje de antigüedad vigente.
 -- ----------------------------------------------------------------------------
+DROP VIEW IF EXISTS v_persona_empleado;
+
 CREATE OR REPLACE VIEW v_persona_empleado AS
 SELECT
     pe.id AS persona_id,

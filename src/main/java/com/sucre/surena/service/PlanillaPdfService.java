@@ -24,6 +24,7 @@ import java.awt.Color;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -35,6 +36,18 @@ public class PlanillaPdfService {
     private static final float PAGE_WIDTH = 21f * CM;
     private static final float PAGE_HEIGHT = 33f * CM;
     private static final float MARGIN = 0.4f * CM;
+    private static final float MARGEN_IZQ = MARGIN + 3f / 10f * CM;
+    private static final float ANCHO_UTIL = PAGE_HEIGHT - MARGEN_IZQ - MARGIN;
+
+    private static final float TAM_CUERPO = 4.5f;
+    private static final float TAM_CABECERA = 4f;
+    private static final float PADDING_CELDA = 3f;
+    private static final float PADDING_CABECERA = 1.5f;
+    private static final float BORDE = 0.4f;
+    private static final float ALTO_FILA = 1f * CM;
+    private static final float ANCHO_MIN_NRO = 16f;
+    private static final float ANCHO_MIN_FIRMA = 55f;
+    private static final int COL_TOTAL_INICIO = 15;
 
     private static final String[] MESES = {"ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO",
             "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"};
@@ -43,21 +56,26 @@ public class PlanillaPdfService {
             "Nº", "Tipo Doc.", "Nº Documento", "Ext.", "NUA/CUA",
             "Apellido Paterno", "Apellido Materno", "Nombre 1 / Otros", "País",
             "F. Nacimiento", "Sexo", "Jubilado", "Cargo", "F. Ingreso", "Horas",
-            "Haber Básico", "% Bono Ant.", "Bono Antig.", "Otros Bonos", "Total Ganado",
+            "Haber Básico", "Bono Antig.", "Otros Bonos", "Total Ganado",
             "Aportes AFP", "Otros Desc.", "Total Desc.", "Líquido", "Firma"
     };
 
-    private static final float[] ANCHOS = {
-            1.6f, 3f, 4.5f, 2f, 4.5f, 6f, 6f, 7.5f, 4f,
-            4f, 1.5f, 2.5f, 8f, 4f, 3f, 4.5f, 2.5f, 4.5f, 4.5f, 4.5f,
-            4.5f, 4.5f, 4.5f, 4.5f, 8f
-    };
+    private static final BaseFont FUENTE_BASE = crearFuenteBase(BaseFont.HELVETICA);
+    private static final BaseFont FUENTE_BASE_NEGRITA = crearFuenteBase(BaseFont.HELVETICA_BOLD);
+
+    private static BaseFont crearFuenteBase(String nombre) {
+        try {
+            return BaseFont.createFont(nombre, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);
+        } catch (DocumentException | java.io.IOException e) {
+            return null;
+        }
+    }
 
     private static final int[] ALINEACION = {
-            Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+            Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
             Element.ALIGN_RIGHT, Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_LEFT,
             Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
-            Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
+            Element.ALIGN_LEFT, Element.ALIGN_LEFT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
             Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
             Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT, Element.ALIGN_RIGHT,
             Element.ALIGN_LEFT
@@ -78,8 +96,8 @@ public class PlanillaPdfService {
         List<PlanillaDetalle> detalles = detalleRepository.findByPlanillaIdOrderByItemAsc(planillaId);
 
         try {
-            Document documento = new Document(new Rectangle(PAGE_WIDTH, PAGE_HEIGHT),
-                    MARGIN, MARGIN, MARGIN, MARGIN);
+            Document documento = new Document(new Rectangle(PAGE_HEIGHT, PAGE_WIDTH),
+                    MARGEN_IZQ, MARGIN, MARGIN, MARGIN);
             ByteArrayOutputStream salida = new ByteArrayOutputStream();
             PdfWriter.getInstance(documento, salida);
             documento.open();
@@ -118,60 +136,50 @@ public class PlanillaPdfService {
     }
 
     private PdfPTable tabla(List<PlanillaDetalle> detalles) throws DocumentException {
+        List<Object[]> filas = new ArrayList<>();
+        for (int i = 0; i < detalles.size(); i++) {
+            filas.add(fila(detalles.get(i), i + 1));
+        }
+        Object[] totales = totales(detalles);
+
         PdfPTable tabla = new PdfPTable(COLUMNAS.length);
         tabla.setWidthPercentage(100);
-        tabla.setWidths(ANCHOS);
+        tabla.setWidths(calcularAnchos(filas, totales));
         tabla.setHeaderRows(1);
-        tabla.setSplitRows(true);
+        tabla.setSplitRows(false);
 
-        Font cabecera = fuente(4f, Font.BOLD);
+        Font cabecera = fuente(TAM_CABECERA, Font.BOLD);
         for (String columna : COLUMNAS) {
             PdfPCell celda = new PdfPCell(new Phrase(columna, cabecera));
             celda.setHorizontalAlignment(Element.ALIGN_CENTER);
             celda.setVerticalAlignment(Element.ALIGN_MIDDLE);
-            celda.setBorderWidth(0.4f);
+            celda.setBorderWidth(BORDE);
             celda.setBackgroundColor(COLOR_CABECERA);
-            celda.setPadding(1.5f);
+            celda.setPadding(PADDING_CABECERA);
+            celda.setMinimumHeight(ALTO_FILA);
             tabla.addCell(celda);
         }
 
-        Font cuerpo = fuente(4.5f, Font.NORMAL);
-        Font negrita = fuente(4.5f, Font.BOLD);
+        Font cuerpo = fuente(TAM_CUERPO, Font.NORMAL);
+        Font negrita = fuente(TAM_CUERPO, Font.BOLD);
 
-        BigDecimal tHoras = BigDecimal.ZERO, tHaber = BigDecimal.ZERO, tBono = BigDecimal.ZERO,
-                tOtros = BigDecimal.ZERO, tGanado = BigDecimal.ZERO, tAportes = BigDecimal.ZERO,
-                tOtrosDesc = BigDecimal.ZERO, tTotalDesc = BigDecimal.ZERO, tLiquido = BigDecimal.ZERO;
-
-        int indice = 0;
-        for (PlanillaDetalle d : detalles) {
-            Color fondo = indice % 2 == 1 ? COLOR_FILA_PAR : Color.WHITE;
-            Object[] valores = fila(d);
-            for (int i = 0; i < valores.length; i++) {
-                tabla.addCell(celda(String.valueOf(valores[i]), cuerpo, ALINEACION[i], fondo));
+        for (int i = 0; i < detalles.size(); i++) {
+            Color fondo = i % 2 == 1 ? COLOR_FILA_PAR : Color.WHITE;
+            Object[] valores = filas.get(i);
+            for (int j = 0; j < valores.length; j++) {
+                tabla.addCell(celda(String.valueOf(valores[j]), cuerpo, ALINEACION[j], fondo));
             }
-
-            tHoras = tHoras.add(nulo(d.getHorasTrabajadas()));
-            tHaber = tHaber.add(nulo(d.getHaberBasico()));
-            tBono = tBono.add(nulo(d.getBonoAntigMonto()));
-            tOtros = tOtros.add(nulo(d.getSalarioDominical()));
-            tGanado = tGanado.add(nulo(d.getTotalGanado()));
-            tAportes = tAportes.add(nulo(d.getTotalAportes()));
-            tOtrosDesc = tOtrosDesc.add(nulo(d.getDescuentosVarios()));
-            tTotalDesc = tTotalDesc.add(nulo(d.getTotalDescuentos()));
-            tLiquido = tLiquido.add(nulo(d.getLiquidoPagable()));
-            indice++;
         }
 
         PdfPCell etiqueta = new PdfPCell(new Phrase("TOTALES", negrita));
-        etiqueta.setColspan(14);
+        etiqueta.setColspan(15);
         etiqueta.setHorizontalAlignment(Element.ALIGN_LEFT);
         etiqueta.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        etiqueta.setBorderWidth(0.4f);
-        etiqueta.setPadding(1.5f);
+        etiqueta.setBorderWidth(BORDE);
+        etiqueta.setPadding(PADDING_CELDA);
+        etiqueta.setNoWrap(true);
         tabla.addCell(etiqueta);
 
-        Object[] totales = {num(tHoras), num(tHaber), "", num(tBono), num(tOtros), num(tGanado),
-                num(tAportes), num(tOtrosDesc), num(tTotalDesc), num(tLiquido)};
         for (Object total : totales) {
             tabla.addCell(celda(String.valueOf(total), negrita, Element.ALIGN_RIGHT, Color.WHITE));
         }
@@ -180,11 +188,72 @@ public class PlanillaPdfService {
         return tabla;
     }
 
-    private Object[] fila(PlanillaDetalle d) {
+    private Object[] totales(List<PlanillaDetalle> detalles) {
+        BigDecimal tHaber = BigDecimal.ZERO, tBono = BigDecimal.ZERO,
+                tOtros = BigDecimal.ZERO, tGanado = BigDecimal.ZERO, tAportes = BigDecimal.ZERO,
+                tOtrosDesc = BigDecimal.ZERO, tTotalDesc = BigDecimal.ZERO, tLiquido = BigDecimal.ZERO;
+        for (PlanillaDetalle d : detalles) {
+            tHaber = tHaber.add(nulo(d.getHaberBasico()));
+            tBono = tBono.add(nulo(d.getBonoAntigMonto()));
+            tOtros = tOtros.add(nulo(d.getSalarioDominical()));
+            tGanado = tGanado.add(nulo(d.getTotalGanado()));
+            tAportes = tAportes.add(nulo(d.getTotalAportes()));
+            tOtrosDesc = tOtrosDesc.add(nulo(d.getDescuentosVarios()));
+            tTotalDesc = tTotalDesc.add(nulo(d.getTotalDescuentos()));
+            tLiquido = tLiquido.add(nulo(d.getLiquidoPagable()));
+        }
+        return new Object[]{num(tHaber), num(tBono), num(tOtros), num(tGanado),
+                num(tAportes), num(tOtrosDesc), num(tTotalDesc), num(tLiquido)};
+    }
+
+    private float[] calcularAnchos(List<Object[]> filas, Object[] totales) {
+        float[] anchos = new float[COLUMNAS.length];
+        for (int i = 0; i < COLUMNAS.length; i++) {
+            float anchoCabecera = 0f;
+            for (String palabra : COLUMNAS[i].split("\\s+")) {
+                anchoCabecera = Math.max(anchoCabecera, medirTexto(palabra, TAM_CABECERA, true));
+            }
+            float anchoDato = 0f;
+            for (Object[] fila : filas) {
+                anchoDato = Math.max(anchoDato, medirTexto(fila[i], TAM_CUERPO, false));
+            }
+            int idxTotal = i - COL_TOTAL_INICIO;
+            if (idxTotal >= 0 && idxTotal < totales.length) {
+                anchoDato = Math.max(anchoDato, medirTexto(totales[idxTotal], TAM_CUERPO, true));
+            }
+            anchos[i] = Math.max(anchoCabecera + 2 * PADDING_CABECERA,
+                    anchoDato + 2 * PADDING_CELDA) + 2 * BORDE;
+        }
+        anchos[0] = Math.max(anchos[0], ANCHO_MIN_NRO);
+        anchos[anchos.length - 1] = Math.max(anchos[anchos.length - 1], ANCHO_MIN_FIRMA);
+
+        float suma = 0f;
+        for (float ancho : anchos) {
+            suma += ancho;
+        }
+        if (suma > 0f && suma < ANCHO_UTIL) {
+            float factor = ANCHO_UTIL / suma;
+            for (int i = 0; i < anchos.length; i++) {
+                anchos[i] *= factor;
+            }
+        }
+        return anchos;
+    }
+
+    private float medirTexto(Object valor, float tamano, boolean negrita) {
+        BaseFont base = negrita ? FUENTE_BASE_NEGRITA : FUENTE_BASE;
+        if (base == null || valor == null) {
+            return 0f;
+        }
+        String texto = String.valueOf(valor);
+        return texto.isEmpty() ? 0f : base.getWidthPoint(texto, tamano);
+    }
+
+    private Object[] fila(PlanillaDetalle d, int nro) {
         var empleado = d.getEmpleado();
         var persona = empleado != null ? empleado.getPersona() : null;
         return new Object[]{
-                d.getItem() == null ? "" : d.getItem(),
+                nro,
                 valor(persona != null ? persona.getTipoDocumento() : null),
                 valor(persona != null ? persona.getNroDocumento() : null),
                 valor(empleado != null ? empleado.getOrigen() : null),
@@ -202,7 +271,6 @@ public class PlanillaPdfService {
                         ? empleado.getFechaIngreso().format(FECHA) : "",
                 num(d.getHorasTrabajadas()),
                 num(d.getHaberBasico()),
-                pct(d.getBonoAntigPct()),
                 num(d.getBonoAntigMonto()),
                 num(d.getSalarioDominical()),
                 num(d.getTotalGanado()),
@@ -218,20 +286,20 @@ public class PlanillaPdfService {
         PdfPCell celda = new PdfPCell(new Phrase(texto == null ? "" : texto, font));
         celda.setHorizontalAlignment(alineacion);
         celda.setVerticalAlignment(Element.ALIGN_MIDDLE);
-        celda.setBorderWidth(0.4f);
+        celda.setBorderWidth(BORDE);
         celda.setBackgroundColor(fondo);
-        celda.setPadding(1.2f);
-        celda.setMinimumHeight(11f);
+        celda.setPadding(PADDING_CELDA);
+        celda.setMinimumHeight(ALTO_FILA);
+        celda.setNoWrap(true);
         return celda;
     }
 
     private Font fuente(float tamano, int estilo) {
-        try {
-            BaseFont base = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.WINANSI, BaseFont.NOT_EMBEDDED);
-            return new Font(base, tamano, estilo);
-        } catch (DocumentException | java.io.IOException e) {
-            return new Font(Font.HELVETICA, tamano, estilo);
+        BaseFont base = (estilo & Font.BOLD) != 0 ? FUENTE_BASE_NEGRITA : FUENTE_BASE;
+        if (base != null) {
+            return new Font(base, tamano);
         }
+        return new Font(Font.HELVETICA, tamano, estilo);
     }
 
     private String linea(String etiqueta, String valor) {
@@ -247,7 +315,7 @@ public class PlanillaPdfService {
     }
 
     private String num(BigDecimal v) {
-        return String.format(Locale.US, "%.2f", nulo(v));
+        return String.format(Locale.US, "%,.2f", nulo(v));
     }
 
     private String pct(BigDecimal v) {
