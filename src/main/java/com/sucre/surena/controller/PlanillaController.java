@@ -1,5 +1,6 @@
 package com.sucre.surena.controller;
 
+import com.sucre.surena.dto.CopiarDescuentoDTO;
 import com.sucre.surena.dto.DescuentoCeldaDTO;
 import com.sucre.surena.dto.EmpleadoDescuentoDTO;
 import com.sucre.surena.dto.PapeletaDTO;
@@ -182,6 +183,48 @@ public class PlanillaController {
                                               @RequestParam(required = false) String tipos) {
         try {
             return ResponseEntity.ok(planillaService.obtenerMatrizPlanilla(id, tipos));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(error(e.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/descuentos-reporte")
+    public ResponseEntity<?> descuentosReporte(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(planillaService.obtenerDescuentosPlanilla(id));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(error(e.getMessage()));
+        }
+    }
+
+    @GetMapping("/{id}/pdf-descuentos")
+    public ResponseEntity<?> pdfDescuentos(@PathVariable Long id) {
+        Planilla planilla = planillaRepository.findById(id).orElse(null);
+        if (planilla == null) {
+            return ResponseEntity.notFound().build();
+        }
+        try {
+            byte[] contenido = planillaPdfService.generarDescuentos(id);
+            String nombre = String.format("planilla_descuentos_%02d_%d.pdf",
+                    planilla.getPeriodoMes() == null ? 0 : planilla.getPeriodoMes(),
+                    planilla.getPeriodoAnio() == null ? 0 : planilla.getPeriodoAnio());
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + nombre + "\"")
+                    .contentType(MediaType.APPLICATION_PDF)
+                    .contentLength(contenido.length)
+                    .body(contenido);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.notFound().build();
+        } catch (IllegalStateException e) {
+            return ResponseEntity.internalServerError().body(error(e.getMessage()));
+        }
+    }
+
+    @PostMapping("/copiar-descuentos")
+    public ResponseEntity<?> copiarDescuentos(@Valid @RequestBody CopiarDescuentoDTO dto) {
+        try {
+            return ResponseEntity.ok(planillaService.copiarDescuento(
+                    dto.origenId(), dto.destinoId(), dto.conceptoId()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(error(e.getMessage()));
         }

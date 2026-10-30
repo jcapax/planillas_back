@@ -671,6 +671,68 @@ public class PlanillaService {
         return new DescuentoMatrizDTO.MatrizPlanilla(columnas, filas);
     }
 
+    /**
+     * Matriz exclusiva de descuentos para el reporte "Planilla de Descuentos":
+     * a diferencia de la matriz editable (obtenerMatrizPlanilla) aquí se incluyen
+     * TODOS los conceptos con tipo APORTE o DESCUENTO presentes en la planilla,
+     * es decir los aportes del sistema (AFP, riesgo, solidario, nacional), los
+     * descuentos fijos y los variables, cada uno en su propia columna. Las
+     * columnas salen ordenadas por el orden del concepto y solo aparecen los
+     * descuentos realmente aplicados en el período.
+     * El total de cada fila coincide con total_descuentos de la vista.
+     */
+    @Transactional(readOnly = true)
+    public DescuentoMatrizDTO.MatrizPlanilla obtenerDescuentosPlanilla(Long planillaId) {
+        Planilla planilla = planillaRepository.findById(planillaId)
+                .orElseThrow(() -> new IllegalArgumentException("Planilla no encontrada"));
+        List<PlanillaDetalle> detalles = detalleRepository.findByPlanillaIdOrderByItemAsc(planilla.getId());
+        List<Long> detalleIds = detalles.stream().map(PlanillaDetalle::getId).toList();
+
+        Map<Long, Concepto> conceptosPorId = new LinkedHashMap<>();
+        Map<Long, Map<Long, BigDecimal>> montosPorDetalle = new HashMap<>();
+        if (!detalleIds.isEmpty()) {
+            for (PlanillaDetalleConcepto pdc : conceptoRepository.findByPlanillaDetalleIdInOrderByIdAsc(detalleIds)) {
+                if (pdc.getConcepto() == null || pdc.getMonto() == null) continue;
+                String tipo = pdc.getTipo() != null ? pdc.getTipo() : pdc.getConcepto().getTipo();
+                if (!Concepto.TIPO_APORTE.equals(tipo) && !Concepto.TIPO_DESCUENTO.equals(tipo)) continue;
+                conceptosPorId.putIfAbsent(pdc.getConcepto().getId(), pdc.getConcepto());
+                montosPorDetalle
+                        .computeIfAbsent(pdc.getPlanillaDetalleId(), k -> new HashMap<>())
+                        .put(pdc.getConcepto().getId(), pdc.getMonto());
+            }
+        }
+
+        List<Concepto> conceptos = conceptosPorId.values().stream()
+                .sorted(Comparator.comparing(Concepto::getOrden,
+                        Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(Concepto::getNombre, Comparator.nullsFirst(Comparator.naturalOrder())))
+                .toList();
+
+        List<DescuentoMatrizDTO.ConceptoColumna> columnas = conceptos.stream()
+                .map(c -> new DescuentoMatrizDTO.ConceptoColumna(
+                        c.getId(), c.getCodigo(), c.getNombre(), c.getTipo()))
+                .toList();
+
+        List<DescuentoMatrizDTO.Fila> filas = detalles.stream().map(d -> {
+            Map<Long, BigDecimal> montos = new HashMap<>();
+            BigDecimal total = BigDecimal.ZERO;
+            for (Concepto c : conceptos) {
+                BigDecimal m = montosPorDetalle.getOrDefault(d.getId(), Map.of())
+                        .getOrDefault(c.getId(), BigDecimal.ZERO);
+                montos.put(c.getId(), m);
+                total = total.add(m);
+            }
+            String nombre = d.getEmpleado() != null ? d.getEmpleado().getNombresCompletos() : "";
+            String doc = (d.getEmpleado() != null && d.getEmpleado().getPersona() != null)
+                    ? d.getEmpleado().getPersona().getNroDocumento() : null;
+            return new DescuentoMatrizDTO.Fila(d.getId(), d.getItem(),
+                    d.getEmpleado() != null ? d.getEmpleado().getId() : null,
+                    nombre, doc, montos, total);
+        }).toList();
+
+        return new DescuentoMatrizDTO.MatrizPlanilla(columnas, filas);
+    }
+
     @Transactional
     public void guardarMatrizPlanilla(Long planillaId, List<DescuentoCeldaDTO> celdas) {
         Planilla planilla = planillaRepository.findById(planillaId)
@@ -722,6 +784,92 @@ public class PlanillaService {
             recalcularDetalle(detalle);
         }
 
+    }
+
+    /**
+     * Copia un descuento (o aporte variable) desde una planilla origen hacia otra
+     * planilla destino, emparejando por empleado. Solo se copian montos positivos:
+     * los empleados que en el origen no tienen el descuento quedan sin él en el
+     * destino (se reemplaza el valor anterior del concepto). Tras copiar se
+     * recalcula cada detalle de la planilla destino (los totales salen de la vista).
+     */
+    @Transactional
+    public Map<String, Object> copiarDescuento(Long origenId, Long destinoId, Long conceptoId) {
+        if (origenId == null || destinoId == null || conceptoId == null) {
+            throw new IllegalArgumentException(
+                    "La planilla origen, la planilla destino y el descuento son obligatorios");
+        }
+        if (origenId.equals(destinoId)) {
+            throw new IllegalArgumentException(
+                    "La planilla origen y la planilla destino no pueden ser la misma");
+        }
+        Planilla origen = planillaRepository.findById(origenId)
+                .orElseThrow(() -> new IllegalArgumentException("Planilla origen no encontrada"));
+        Planilla destino = planillaRepository.findById(destinoId)
+                .orElseThrow(() -> new IllegalArgumentException("Planilla destino no encontrada"));
+        Concepto concepto = conceptRepository.findById(conceptoId)
+                .orElseThrow(() -> new IllegalArgumentException("El descuento no existe"));
+        validarEditable(concepto);
+        if (!Concepto.TIPO_DESCUENTO.equals(concepto.getTipo())
+                && !Concepto.TIPO_APORTE.equals(concepto.getTipo())) {
+            throw new IllegalArgumentException(
+                    "Solo se pueden copiar descuentos y aportes variables");
+        }
+
+        List<PlanillaDetalle> detallesOrigen = detalleRepository.findByPlanillaIdOrderByItemAsc(origenId);
+        if (detallesOrigen.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "La planilla origen no tiene detalles generados");
+        }
+        List<PlanillaDetalle> detallesDestino = detalleRepository.findByPlanillaIdOrderByItemAsc(destinoId);
+        if (detallesDestino.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "La planilla destino no tiene detalles generados. Genere la planilla antes de copiar");
+        }
+
+        Map<Long, BigDecimal> montosOrigen = new HashMap<>();
+        List<Long> detalleIdsOrigen = detallesOrigen.stream().map(PlanillaDetalle::getId).toList();
+        for (PlanillaDetalleConcepto pdc : conceptoRepository.findByPlanillaDetalleIdInOrderByIdAsc(detalleIdsOrigen)) {
+            if (pdc.getConcepto() == null || !concepto.getId().equals(pdc.getConcepto().getId())) continue;
+            if (pdc.getEmpleadoId() == null || pdc.getMonto() == null
+                    || pdc.getMonto().compareTo(BigDecimal.ZERO) <= 0) continue;
+            montosOrigen.put(pdc.getEmpleadoId(), pdc.getMonto());
+        }
+
+        int aplicados = 0;
+        int quitados = 0;
+        for (PlanillaDetalle detalle : detallesDestino) {
+            Long empleadoId = detalle.getEmpleado() != null ? detalle.getEmpleado().getId() : null;
+            BigDecimal monto = empleadoId == null ? null : montosOrigen.get(empleadoId);
+            conceptoRepository.deleteByPlanillaDetalleIdAndConceptoIdIn(detalle.getId(), Set.of(concepto.getId()));
+            if (monto != null) {
+                conceptoRepository.save(PlanillaDetalleConcepto.builder()
+                        .planillaDetalleId(detalle.getId())
+                        .planillaId(destinoId)
+                        .empleadoId(empleadoId)
+                        .item(detalle.getItem())
+                        .horasTrabajadas(detalle.getHorasTrabajadas())
+                        .jornalHora(detalle.getJornalHora())
+                        .diasAntiguedad(detalle.getDiasAntiguedad())
+                        .bonoAntigPct(detalle.getBonoAntigPct())
+                        .concepto(concepto)
+                        .tipo(concepto.getTipo())
+                        .monto(monto)
+                        .build());
+                aplicados++;
+            } else {
+                quitados++;
+            }
+            recalcularDetalle(detalle);
+        }
+
+        Map<String, Object> respuesta = new LinkedHashMap<>();
+        respuesta.put("mensaje", "Descuento copiado de \"" + origen.getNombre()
+                + "\" hacia \"" + destino.getNombre() + "\"");
+        respuesta.put("concepto", concepto.getNombre());
+        respuesta.put("aplicados", aplicados);
+        respuesta.put("quitados", quitados);
+        return respuesta;
     }
 
     private void guardarConceptos(Long detalleId, Long planillaId, Long empleadoId, Integer item,
