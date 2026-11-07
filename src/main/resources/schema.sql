@@ -530,3 +530,90 @@ JOIN persona pe ON pe.id = e.persona_id;
 -- Modificación 10: empleado.sindicato
 -- ----------------------------------------------------------------------------
 ALTER TABLE empleado ADD COLUMN IF NOT EXISTS sindicato BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- ----------------------------------------------------------------------------
+-- Modificación 11: v_persona_empleado incluye cuenta_bancaria
+--   Se expone el nro de cuenta bancaria (Banco Económico) del empleado en la
+--   vista, junto a los datos laborales. La vista se reconstruye completa
+--   (DROP + CREATE) porque en la BD viva ya incluía "sindicato" (Modificación
+--   10) y porque existe la vista dependiente v_planilla_detalle_concepto, que
+--   se elimina y vuelve a crear con la misma definición para no perderla.
+-- ----------------------------------------------------------------------------
+DROP VIEW IF EXISTS v_planilla_detalle_concepto;
+DROP VIEW IF EXISTS v_persona_empleado;
+
+CREATE OR REPLACE VIEW v_persona_empleado AS
+SELECT
+    pe.id AS persona_id,
+    TRIM(CONCAT_WS(' ', pe.apellido_paterno, pe.apellido_materno, pe.nombres)) AS persona_nombre_completo,
+    e.id AS empleado_id,
+    e.cargo,
+    e.jornal_hora,
+    e.fecha_ingreso,
+    e.fecha_seguro,
+    e.sindicato,
+    e.cuenta_bancaria,
+    (SELECT b.porcentaje
+       FROM bono_antiguedad b
+      WHERE b.activo
+        AND e.fecha_ingreso IS NOT NULL
+        AND b.desde_dias <= (CURRENT_DATE - e.fecha_ingreso)
+      ORDER BY b.desde_dias DESC
+      LIMIT 1) AS porcentaje_antiguedad
+FROM empleado e
+JOIN persona pe ON pe.id = e.persona_id;
+
+CREATE OR REPLACE VIEW v_planilla_detalle_concepto AS
+SELECT
+    a.planilla_id,
+    a.empleado_id,
+    c.persona_nombre_completo,
+    a.concepto_id,
+    b.nombre AS nombre_concepto,
+    a.tipo,
+    a.monto
+FROM planilla_detalle_concepto a
+JOIN concepto b ON a.concepto_id = b.id
+JOIN v_persona_empleado c ON a.empleado_id = c.empleado_id;
+
+-- ----------------------------------------------------------------------------
+-- Modificación 12: empleado.item (número de ítem fijo del empleado)
+--   El ítem deja de recalcularse en cada generación de planilla y pasa a ser
+--   un campo fijo de la tabla empleado. Se inicializa copiando los números de
+--   la planilla de Septiembre 2026; los empleados que no aparecen en ella
+--   reciben el siguiente número libre en orden alfabético.
+-- ----------------------------------------------------------------------------
+ALTER TABLE empleado ADD COLUMN IF NOT EXISTS item INTEGER;
+
+UPDATE empleado e
+   SET item = t.item
+  FROM (SELECT pdc.empleado_id, MAX(pdc.item) AS item
+          FROM planilla_detalle_concepto pdc
+          JOIN planilla p ON p.id = pdc.planilla_id
+         WHERE p.periodo_anio = 2026 AND p.periodo_mes = 9
+         GROUP BY pdc.empleado_id) t
+ WHERE e.id = t.empleado_id
+   AND e.item IS NULL;
+
+WITH pendientes AS (
+    SELECT e.id,
+           row_number() OVER (
+               ORDER BY pe.apellido_paterno, pe.apellido_materno, pe.nombres) AS rn
+      FROM empleado e
+      JOIN persona pe ON pe.id = e.persona_id
+     WHERE e.item IS NULL
+), tope AS (
+    SELECT COALESCE(MAX(item), 0) AS mx FROM empleado
+)
+UPDATE empleado e
+   SET item = tope.mx + pend.rn
+  FROM pendientes pend, tope
+ WHERE e.id = pend.id;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_empleado_item ON empleado (item);
+
+-- ----------------------------------------------------------------------------
+-- Modificación 13: empleado.tramite_afp
+--   Indica si el empleado tiene trámite de AFP en curso/realizado.
+-- ----------------------------------------------------------------------------
+ALTER TABLE empleado ADD COLUMN IF NOT EXISTS tramite_afp BOOLEAN NOT NULL DEFAULT FALSE;

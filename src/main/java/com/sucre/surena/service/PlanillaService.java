@@ -80,6 +80,7 @@ public class PlanillaService {
     public Planilla generar(Long planillaId) {
         Planilla planilla = planillaRepository.findById(planillaId)
                 .orElseThrow(() -> new IllegalArgumentException("Planilla no encontrada"));
+        verificarAbierta(planilla);
 
         BigDecimal horasDia = valorParametro("HORAS_DIA", new BigDecimal("8"));
         BigDecimal diasMes = valorParametro("DIAS_MES", new BigDecimal("30"));
@@ -99,14 +100,15 @@ public class PlanillaService {
                 ? configuracion.getCantidadMinimoNacional() : BigDecimal.ONE;
 
         List<Empleado> empleados = empleadoRepository.findByActivoTrue(
-                Sort.by(Sort.Direction.ASC, "persona.apellidoPaterno"));
+                Sort.by(Sort.Direction.ASC, "item"));
 
         conceptoRepository.deleteByPlanillaId(planillaId);
 
         BigDecimal totalHaberes = BigDecimal.ZERO;
         BigDecimal totalDescuentos = BigDecimal.ZERO;
 
-        int item = 1;
+        Integer maxItem = empleadoRepository.findMaxItem();
+        int siguienteItem = (maxItem == null ? 0 : maxItem) + 1;
         for (Empleado empleado : empleados) {
             BigDecimal jornalHora = empleado.getJornalHora() != null ? empleado.getJornalHora() : BigDecimal.ZERO;
 
@@ -161,7 +163,13 @@ public class PlanillaService {
             BigDecimal totalDescuentosDet = totalAportes.add(descuentosVarios);
             BigDecimal liquido = totalGanado.subtract(totalDescuentosDet);
 
-            int currentItem = item++;
+            // Ítem fijo del empleado: si aún no tiene, se asigna el siguiente
+            // número libre y se guarda como definitivo.
+            if (empleado.getItem() == null) {
+                empleado.setItem(siguienteItem++);
+                empleadoRepository.save(empleado);
+            }
+            Integer currentItem = empleado.getItem();
             Long detalleId = nuevoDetalleId();
             final BigDecimal horasF = horasTrabajadas;
             final Integer diasF = (int) diasAntiguedad;
@@ -184,10 +192,43 @@ public class PlanillaService {
 
     @Transactional
     public void eliminar(Long planillaId) {
+        Planilla planilla = planillaRepository.findById(planillaId)
+                .orElseThrow(() -> new IllegalArgumentException("Planilla no encontrada"));
+        verificarAbierta(planilla);
         conceptoRepository.deleteByPlanillaId(planillaId);
         entityManager.createNativeQuery("DELETE FROM planilla WHERE id = :id")
                 .setParameter("id", planillaId)
                 .executeUpdate();
+    }
+
+    /**
+     * Cierra la planilla: sus registros quedan bloqueados y no se puede
+     * modificar (generar, recalcular, editar descuentos o eliminar).
+     */
+    @Transactional
+    public Planilla cerrar(Long planillaId) {
+        Planilla planilla = planillaRepository.findById(planillaId)
+                .orElseThrow(() -> new IllegalArgumentException("Planilla no encontrada"));
+        if (Planilla.ESTADO_CERRADA.equals(planilla.getEstado())) {
+            throw new IllegalArgumentException("La planilla ya está cerrada");
+        }
+        entityManager.createNativeQuery(
+                "UPDATE planilla SET estado = :estado, updated_at = CURRENT_TIMESTAMP WHERE id = :id")
+                .setParameter("estado", Planilla.ESTADO_CERRADA)
+                .setParameter("id", planillaId)
+                .executeUpdate();
+        return planillaRepository.findById(planillaId).orElseThrow();
+    }
+
+    /**
+     * Lanza error si la planilla está cerrada: en ese estado sus registros
+     * ya no pueden ser modificados.
+     */
+    private void verificarAbierta(Planilla planilla) {
+        if (planilla != null && Planilla.ESTADO_CERRADA.equals(planilla.getEstado())) {
+            throw new IllegalArgumentException(
+                    "La planilla está cerrada: sus registros no pueden ser modificados");
+        }
     }
 
     /**
@@ -199,6 +240,7 @@ public class PlanillaService {
     public PlanillaDetalle actualizarDescuentos(Long detalleId, List<EmpleadoDescuentoDTO> descuentos) {
         PlanillaDetalle detalle = detalleRepository.findById(detalleId)
                 .orElseThrow(() -> new IllegalArgumentException("Detalle de planilla no encontrado"));
+        verificarAbierta(detalle.getPlanilla());
 
         Map<Long, Concepto> editables = conceptosEditablesPorId();
 
@@ -240,6 +282,7 @@ public class PlanillaService {
     public Planilla recalcular(Long planillaId) {
         Planilla planilla = planillaRepository.findById(planillaId)
                 .orElseThrow(() -> new IllegalArgumentException("Planilla no encontrada"));
+        verificarAbierta(planilla);
         List<PlanillaDetalle> detalles = detalleRepository.findByPlanillaIdOrderByItemAsc(planilla.getId());
         if (detalles.isEmpty()) {
             throw new IllegalArgumentException("La planilla aún no ha sido generada");
@@ -443,11 +486,19 @@ public class PlanillaService {
                         .build()));
     }
 
+    /**
+     * Porcentaje de riesgo común aplicable al empleado.
+     * La tasa especial por edad solo se usa si el empleado tiene
+     * "trámite AFP" en verdadero (tramite_afp = TRUE); si el empleado tiene el
+     * valor en false, se aplica la tasa normal de riesgo común, igual que al
+     * resto de los empleados.
+     */
     private BigDecimal riesgoComunPctPara(Empleado empleado, LocalDate fechaCorte) {
+        boolean tramiteAfp = empleado != null && Boolean.TRUE.equals(empleado.getTramiteAfp());
         Configuracion configuracion = configuracionRepository.findFirstByOrderByIdAsc().orElse(null);
-        if (configuracion != null && configuracion.getEdadRiesgoComun() != null
+        if (tramiteAfp && configuracion != null && configuracion.getEdadRiesgoComun() != null
                 && configuracion.getEdadRiesgoComunPct() != null
-                && empleado != null && empleado.getPersona() != null
+                && empleado.getPersona() != null
                 && empleado.getPersona().getFechaNacimiento() != null) {
             int edad = Period.between(empleado.getPersona().getFechaNacimiento(), fechaCorte).getYears();
             if (edad >= configuracion.getEdadRiesgoComun()) {
@@ -737,6 +788,7 @@ public class PlanillaService {
     public void guardarMatrizPlanilla(Long planillaId, List<DescuentoCeldaDTO> celdas) {
         Planilla planilla = planillaRepository.findById(planillaId)
                 .orElseThrow(() -> new IllegalArgumentException("Planilla no encontrada"));
+        verificarAbierta(planilla);
 
         Map<Long, Concepto> porId = conceptRepository.findAll().stream()
                 .collect(Collectors.toMap(Concepto::getId, c -> c));
@@ -807,6 +859,7 @@ public class PlanillaService {
                 .orElseThrow(() -> new IllegalArgumentException("Planilla origen no encontrada"));
         Planilla destino = planillaRepository.findById(destinoId)
                 .orElseThrow(() -> new IllegalArgumentException("Planilla destino no encontrada"));
+        verificarAbierta(destino);
         Concepto concepto = conceptRepository.findById(conceptoId)
                 .orElseThrow(() -> new IllegalArgumentException("El descuento no existe"));
         validarEditable(concepto);

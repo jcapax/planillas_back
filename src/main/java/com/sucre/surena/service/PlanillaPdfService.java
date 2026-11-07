@@ -229,7 +229,7 @@ public class PlanillaPdfService {
             if (empresa.getNombre() != null && !empresa.getNombre().isBlank()) {
                 documento.add(new Paragraph(empresa.getNombre(), fuente(6.5f, Font.BOLD)));
             }
-            documento.add(new Paragraph(linea("CNSS", empresa.getCnss()), fEmpresa));
+            documento.add(new Paragraph(linea("SSU", empresa.getCnss()), fEmpresa));
             documento.add(new Paragraph(linea("NIT", empresa.getNit()), fEmpresa));
             documento.add(new Paragraph(linea("Zona", empresa.getZona()), fEmpresa));
             documento.add(new Paragraph(linea("Calle", empresa.getCalle()), fEmpresa));

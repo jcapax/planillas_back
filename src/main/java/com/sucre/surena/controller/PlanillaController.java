@@ -82,6 +82,15 @@ public class PlanillaController {
         }
     }
 
+    @PostMapping("/{id}/cerrar")
+    public ResponseEntity<?> cerrar(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(planillaService.cerrar(id));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(error(e.getMessage()));
+        }
+    }
+
     @GetMapping("/{id}/detalles")
     public List<PlanillaDetalle> detalles(@PathVariable Long id) {
         return detalleRepository.findByPlanillaIdOrderByItemAsc(id);
@@ -243,12 +252,16 @@ public class PlanillaController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<?> eliminar(@PathVariable Long id) {
-        return planillaRepository.findById(id)
-                .map(planilla -> {
-                    planillaService.eliminar(id);
-                    return ResponseEntity.ok(Map.of("mensaje", "Planilla eliminada"));
-                })
-                .orElse(ResponseEntity.notFound().build());
+        try {
+            return planillaRepository.findById(id)
+                    .map(planilla -> {
+                        planillaService.eliminar(id);
+                        return ResponseEntity.ok(Map.of("mensaje", "Planilla eliminada"));
+                    })
+                    .orElse(ResponseEntity.notFound().build());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(error(e.getMessage()));
+        }
     }
 
     private Map<String, String> error(String mensaje) {

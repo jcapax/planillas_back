@@ -20,6 +20,9 @@ public class Empleado {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column
+    private Integer item;
+
     @OneToOne(fetch = FetchType.EAGER, optional = false, cascade = CascadeType.ALL)
     @JoinColumn(name = "persona_id", nullable = false, unique = true)
     private Persona persona;
@@ -56,6 +59,9 @@ public class Empleado {
 
     @Column(nullable = false)
     private Boolean sindicato = false;
+
+    @Column(name = "tramite_afp", nullable = false)
+    private Boolean tramiteAfp = false;
 
     @Column(name = "jornal_hora", nullable = false, precision = 12, scale = 4)
     private BigDecimal jornalHora = BigDecimal.ZERO;

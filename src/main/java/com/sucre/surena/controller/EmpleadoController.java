@@ -73,18 +73,31 @@ public class EmpleadoController {
         empleado.setId(null);
         empleado.setPersona(persona);
         empleado.setActivo(true);
+        if (empleado.getItem() == null) {
+            Integer maxItem = empleadoRepository.findMaxItem();
+            empleado.setItem((maxItem == null ? 0 : maxItem) + 1);
+        } else if (empleadoRepository.existsByItem(empleado.getItem())) {
+            return ResponseEntity.badRequest().body(
+                    error("El ítem " + empleado.getItem() + " ya está en uso"));
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(empleadoRepository.save(empleado));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<?> actualizar(@PathVariable Long id, @Valid @RequestBody Empleado datos) {
-        return empleadoRepository.findById(id)
-                .map(existente -> {
-                    datos.setId(existente.getId());
-                    datos.setPersona(existente.getPersona());
-                    return ResponseEntity.ok(empleadoRepository.save(datos));
-                })
-                .orElse(ResponseEntity.notFound().build());
+        Empleado existente = empleadoRepository.findById(id).orElse(null);
+        if (existente == null) {
+            return ResponseEntity.notFound().build();
+        }
+        datos.setId(existente.getId());
+        datos.setPersona(existente.getPersona());
+        if (datos.getItem() == null) {
+            datos.setItem(existente.getItem());
+        } else if (empleadoRepository.existsByItemAndIdNot(datos.getItem(), existente.getId())) {
+            return ResponseEntity.badRequest().body(
+                    error("El ítem " + datos.getItem() + " ya está en uso"));
+        }
+        return ResponseEntity.ok(empleadoRepository.save(datos));
     }
 
     @DeleteMapping("/{id}")
