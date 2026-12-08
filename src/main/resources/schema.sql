@@ -617,3 +617,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_empleado_item ON empleado (item);
 --   Indica si el empleado tiene trámite de AFP en curso/realizado.
 -- ----------------------------------------------------------------------------
 ALTER TABLE empleado ADD COLUMN IF NOT EXISTS tramite_afp BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- ----------------------------------------------------------------------------
+-- Modificación 14: planilla_backup
+--   Backups de planillas completas (cabecera + conceptos detalle). Pueden
+--   almacenarse en BD (datos JSON) o externamente (metadatos, archivo descargado).
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS planilla_backup (
+    id              BIGSERIAL PRIMARY KEY,
+    planilla_id     BIGINT,
+    nombre          VARCHAR(200) NOT NULL,
+    periodo_anio    INTEGER,
+    periodo_mes     INTEGER,
+    storage         VARCHAR(20) NOT NULL DEFAULT 'DB',
+    datos           TEXT,
+    archivo_nombre  VARCHAR(255),
+    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_planilla_backup_planilla ON planilla_backup (planilla_id);
+CREATE INDEX IF NOT EXISTS idx_planilla_backup_created  ON planilla_backup (created_at DESC);

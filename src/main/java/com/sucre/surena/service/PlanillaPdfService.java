@@ -42,8 +42,8 @@ public class PlanillaPdfService {
     private static final float MARGEN_IZQ = MARGIN + 3f / 10f * CM;
     private static final float ANCHO_UTIL = PAGE_HEIGHT - MARGEN_IZQ - MARGIN;
 
-    private static final float TAM_CUERPO = 4.5f;
-    private static final float TAM_CABECERA = 4f;
+    private static final float TAM_CUERPO = 5.5f;
+    private static final float TAM_CABECERA = 5.5f;
     private static final float PADDING_CELDA = 3f;
     private static final float PADDING_CABECERA = 1.5f;
     private static final float BORDE = 0.4f;
